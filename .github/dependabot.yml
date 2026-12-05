@@ -1,0 +1,93 @@
+# Licensed to the Apache Software Foundation (ASF) under one or more
+# contributor license agreements.  See the NOTICE file distributed with
+# this work for additional information regarding copyright ownership.
+# The ASF licenses this file to You under the Apache License, Version 2.0
+# (the "License"); you may not use this file except in compliance with
+# the License.  You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Dependabot owns the Gradle build and the GitHub Actions workflows, the way
+# apache/solr-operator and apache/solr-orbit use it. apache/solr runs Renovate
+# through solrbot only because Solr's upgrades need post-upgrade steps
+# (regenerating lock and license files); solr-mcp's do not, so plain
+# Dependabot is enough and needs nothing outside this repository.
+#
+# Every bump is an ordinary PR: ci.yml runs on it and a committer reviews and
+# merges it as usual. Security updates ignore the schedule and the cooldown.
+#
+# Not covered here, on purpose:
+#   - Docker: compose.yaml is a local dev stack on moving tags (solr:9-slim,
+#     zookeeper:3.9), and the Testcontainers image pins are plain strings in
+#     gradle/libs.versions.toml that no updater reads. Bump those by hand with
+#     the literal defaults at each Testcontainers call site.
+#   - cyclonedx-core-java (buildSrc) must stay on the version the
+#     org.cyclonedx.bom plugin uses, so it is ignored below and bumped with
+#     the plugin.
+#   - apache/tooling-actions is pinned to a reviewed commit on main, not a
+#     release, and drives ATR releases, so it is bumped by hand.
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    # The root build reads gradle/libs.versions.toml; buildSrc has its own
+    # build file and does not read the catalog.
+    directories:
+      - "/"
+      - "/buildSrc"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 5
+    # Keep brand-new releases out until they have had a week to settle.
+    # Version updates only; security updates are never delayed.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "chore(deps)"
+    # The first group that matches a dependency wins, so Error Prone comes
+    # before the catch-all.
+    groups:
+      # Compiler-check upgrades routinely surface new bug patterns that need
+      # source fixes, so they get their own PR, majors included.
+      error-prone:
+        patterns:
+          - "com.google.errorprone*"
+          - "com.uber.nullaway*"
+          - "net.ltgt.errorprone*"
+      # One PR for all other minor and patch bumps; majors arrive one per PR.
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      - dependency-name: "org.cyclonedx:cyclonedx-core-java"
+
+  # The workflows use only actions/* and apache/* actions, which the ASF
+  # allows without an allow-list entry. If a third-party action is ever
+  # added, check a proposed SHA against actions.yml in
+  # apache/infrastructure-actions before merging: an unlisted SHA fails the
+  # workflow at startup.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 2
+    # github-actions honours default-days only.
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "ci(deps)"
+    # One PR for all actions rather than one per action.
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "apache/tooling-actions*"
