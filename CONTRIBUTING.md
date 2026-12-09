@@ -28,6 +28,10 @@ We use Spotless for code formatting and style enforcement. CI enforces `spotless
 - Include unit tests for new features
 - Keep methods focused and concise
 
+### Quality gates
+
+`./gradlew build` runs every check a pull request must pass: Spotless, NullAway, Apache RAT, the architecture rules (`ArchitectureTests`, `ModularityTests`), unit and integration tests, and an 80% line-coverage minimum (JaCoCo). Fix the code rather than the check: do not lower the coverage minimum, disable a test, or loosen an architecture rule to get a green build. A change to one of these checks should be its own pull request with its own explanation. See [Quality Gates](AGENTS.md#quality-gates).
+
 ### Null safety
 
 Every package is `@NullMarked` via `package-info.java`. Methods, parameters, and return types are non-null by default — mark legitimate null surfaces with `@Nullable` (`org.jspecify.annotations.Nullable`). [NullAway](https://github.com/uber/NullAway) enforces the contract on `compileJava`; new code that violates it fails the build. Reference: [JSpecify](https://jspecify.dev/).

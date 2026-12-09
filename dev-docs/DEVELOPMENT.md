@@ -186,6 +186,12 @@ Unit tests use mocked dependencies for fast, isolated testing:
 
 # Run with coverage
 ./gradlew test jacocoTestReport
+
+# Run tests and enforce the 80% line-coverage minimum (also part of ./gradlew build)
+./gradlew jacocoTestCoverageVerification
+
+# Architecture and module-boundary rules only (no Docker needed)
+./gradlew test --tests ArchitectureTests --tests ModularityTests
 ```
 
 ### Integration Tests

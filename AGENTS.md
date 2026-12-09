@@ -15,7 +15,7 @@ Solr MCP Server is a Spring AI Model Context Protocol (MCP) server that enables 
 
 ```bash
 # Build and test
-./gradlew build                    # Full build with tests
+./gradlew build                    # Full build: every quality gate (see "Quality Gates")
 ./gradlew assemble                 # Build without tests (faster)
 
 # Testing
@@ -291,6 +291,46 @@ SBOM and the bundled jars' own NOTICE files. Do not hand-edit them.
   `./gradlew build` runs.
 
 Details: [dev-docs/sbom-and-license.md](dev-docs/sbom-and-license.md).
+
+## Quality Gates
+
+`./gradlew build` is the definition of done. It runs every check below and fails on any of them.
+This file explains the rules; the build enforces them.
+
+| Gate | Enforced by | When it fails |
+|------|-------------|---------------|
+| Formatting (google-java-format, ktlint) | Spotless (`build` applies it, CI runs `spotlessCheck`) | run `./gradlew spotlessApply` |
+| Null safety in `@NullMarked` code | NullAway at `ERROR` during `compileJava` | fix the nullness, or model it with `@Nullable` |
+| License headers | Apache RAT | add the ASF header |
+| Java, Spring and test conventions; project rules | `ArchitectureTests` (Taikai / ArchUnit) | change the code to follow the rule |
+| Module boundaries, no cycles | `ModularityTests` (Spring Modulith) | move the type or invert the dependency |
+| Behaviour | unit and Testcontainers integration tests | inspect the failed expectation; fix the code |
+| 80% line coverage | `jacocoTestCoverageVerification` | add tests for the untested behaviour |
+| Binary LICENSE completeness | `generateBinaryLicense` | see "Release LICENSE / NOTICE" |
+
+`ArchitectureTests` (`@Order(1)`) and `ModularityTests` (`@Order(2)`) run before the rest of the
+suite (class ordering is enabled in `src/test/resources/junit-platform.properties`), so a structural
+mistake is reported before any Solr container starts. `ArchitectureTests` forbids `System.out` /
+`System.err` in production code (stdout is the MCP JSON-RPC stream in STDIO mode), Jackson 2
+databind imports, field injection, and `@Disabled` tests.
+
+Rules for working inside the gates:
+
+- Run `./gradlew build` before saying a change is done. Report a failure as a failure, and say
+  which verification could not run and why (for example, no Docker for Testcontainers).
+- **Do not lower thresholds, disable tests or weaken architecture rules merely to make the build
+  pass.** That means: do not lower the coverage minimum or add coverage exclusions; do not delete,
+  `@Disabled` or empty out a test; do not loosen or remove a rule in `ArchitectureTests` or
+  `ModularityTests`; do not exclude files from Spotless or RAT; do not skip tasks with `-x`. A
+  change to the quality policy is its own change, with its own explanation and review.
+- **Fix, don't silence.** No `@SuppressWarnings` (including `"NullAway"`) and no `// NOSONAR` to
+  get a check to pass. If a finding looks like a false positive, explain why and leave the decision
+  to a reviewer.
+- Tests assert behaviour a caller can observe (the tool result, what reached Solr, the failure
+  mode). Coverage shows what ran, not what was checked.
+- A rule you would reject a pull request for belongs in `ArchitectureTests`, not only in this file.
+- Taikai, ArchUnit and Spring Modulith are **test-only** dependencies; never add a runtime artifact
+  of any of them (`ArchitectureTests` checks this too).
 
 ## Testing Structure
 

@@ -332,6 +332,32 @@ tasks.jacocoTestReport {
     )
 }
 
+// Coverage gate
+// =============
+// `check` (and so `build`) fails when line coverage of the whole bundle, measured by the full
+// `test` task (unit + Testcontainers integration tests), drops below 80%. It is a floor that makes
+// missing tests visible, not a target: coverage shows what ran, not what was asserted. The
+// `unitTest` / `integrationTest` tasks CI runs separately do not reach this gate; `./gradlew build`
+// does. Do not lower the minimum or add exclusions to get a green build (see AGENTS.md).
+tasks.jacocoTestCoverageVerification {
+    dependsOn(tasks.test)
+    executionData(tasks.test.get())
+    violationRules {
+        rule {
+            element = "BUNDLE"
+            limit {
+                counter = "LINE"
+                value = "COVEREDRATIO"
+                minimum = "0.80".toBigDecimal()
+            }
+        }
+    }
+}
+
+tasks.check {
+    dependsOn(tasks.jacocoTestCoverageVerification)
+}
+
 tasks.withType<JavaCompile>().configureEach {
     options.errorprone {
         disableAllChecks.set(true) // Other error prone checks are disabled
