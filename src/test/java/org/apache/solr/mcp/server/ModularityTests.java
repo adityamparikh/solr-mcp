@@ -16,6 +16,7 @@
  */
 package org.apache.solr.mcp.server;
 
+import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.DisabledInNativeImage;
 import org.springframework.modulith.core.ApplicationModules;
@@ -42,6 +43,7 @@ import org.springframework.modulith.docs.Documenter;
  * needed. It is disabled in the native test binary because classpath scanning does not work under
  * GraalVM's closed world. Spring Modulith is a test-only dependency; nothing from it ships.
  */
+@Order(2)
 @DisabledInNativeImage
 class ModularityTests {
 

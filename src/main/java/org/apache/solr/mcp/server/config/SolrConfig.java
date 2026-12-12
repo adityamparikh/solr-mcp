@@ -157,13 +157,13 @@ public class SolrConfig {
    * Response parser used by {@link #solrClient}, requesting {@code wt=json} and converting the
    * response into SolrJ's {@link org.apache.solr.common.util.NamedList} tree.
    *
-   * @param objectMapper the application's Jackson mapper, reused so Solr responses are parsed with
+   * @param jsonMapper the application's Jackson mapper, reused so Solr responses are parsed with
    *     the same configuration as the rest of the app
    * @return the JSON response parser
    */
   @Bean
-  JsonResponseParser jsonResponseParser(JsonMapper objectMapper) {
-    return new JsonResponseParser(objectMapper);
+  JsonResponseParser jsonResponseParser(JsonMapper jsonMapper) {
+    return new JsonResponseParser(jsonMapper);
   }
 
   private static SolrClient buildSolrClient(
@@ -182,10 +182,11 @@ public class SolrConfig {
     }
     String url = parsed.resolve(path).toString();
 
-    // JSON wire format for responses; XML wire format for update requests.
-    // XMLRequestWriter replaced the JavaBin default when native-image support
-    // was added, but the native image does not need it: JavaBinCodec uses no
-    // reflection.
+    // JSON responses and XML document batches, on the JVM and in the native image
+    // alike. XMLRequestWriter only serializes UpdateRequests (index-json-documents,
+    // index-markdown-documents); the CSV and XML tools post their payload as given.
+    // Neither is a native-image requirement (SolrJ's JavaBin classes use no
+    // reflection); both keep the traffic readable.
     // Force HTTP/1.1: the JDK HttpClient's HTTP/2 transport intermittently
     // closes reused connections with an EOFException against Solr/Jetty.
     HttpJdkSolrClient.Builder builder =

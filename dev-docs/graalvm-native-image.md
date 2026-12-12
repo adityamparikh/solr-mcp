@@ -138,11 +138,18 @@ unconditionally; on the JVM path it is simply a no-op.
 
 ### Wire format
 
-`SolrConfig` builds the client with JSON responses (`JsonResponseParser` on
-`HttpJdkSolrClient`) and `XMLRequestWriter` for updates, in place of SolrJ's
-JavaBin defaults. The native image does not need either choice. SolrJ's
-`JavaBinCodec` uses no reflection, and with `JavaBinResponseParser` swapped in,
-`./gradlew nativeTest -Pnative` passes without adding a hint.
+`SolrConfig` builds one client for both the JVM and the native image: JSON
+responses (`JsonResponseParser` on `HttpJdkSolrClient`) and `XMLRequestWriter`
+for updates, in place of SolrJ's JavaBin defaults. The request writer only
+serializes `UpdateRequest` document batches (`index-json-documents`,
+`index-markdown-documents`); the CSV and XML tools post their payload as given,
+and every other request carries its own body.
+
+Neither choice is needed for the native image. SolrJ's JavaBin classes use no
+reflection, and with `JavaBinResponseParser` swapped in, `./gradlew nativeTest
+-Pnative` passes without adding a hint. JSON responses were chosen in #55 so the
+traffic is readable, and XML stays for updates for the same reason and because
+it is the path the native tests run.
 
 ### What's registered, and why
 
@@ -158,10 +165,10 @@ JavaBin defaults. The native image does not need either choice. SolrJ's
   `get-schema` MCP tool. Without its hints, Spring AI's JSON in native image
   silently drops the `fields`/`fieldTypes`/`dynamicFields`/`copyFields` arrays —
   a quiet correctness bug, not a crash.
-- **MCP tool response records** — `CollectionCreationResult`, `SolrHealthStatus`,
-  `SolrMetrics`, `IndexStats`, `QueryStats`, `CacheStats`, `CacheInfo`,
-  `HandlerStats`, `HandlerInfo`, `SearchResponse`, `SchemaUpdateResult`. These
-  are package-private records the MCP framework dispatches via generic
+- **MCP tool response records** — `Alias`, `AliasDeletion`, `Collection`,
+  `CollectionCreationResult`, `HealthStatus` (and `HealthStatus$Reason`),
+  `CollectionMetrics` with its nested stats records, `SearchResponse`,
+  `SchemaUpdateResult`. These are records the MCP framework dispatches via generic
   `Object`, so AOT can't see them. They're registered by name with
   `registerTypeIfPresent`.
 - **`logback-spring.xml` resource.** Registered as a resource pattern as
@@ -169,8 +176,7 @@ JavaBin defaults. The native image does not need either choice. SolrJ's
   logback model instead. Logback's own pre-Spring status output, which would
   otherwise land on stdout in the native image and corrupt STDIO framing, is
   silenced by `Main` via the `logback.statusListenerClass` system property, so
-  no early `logback.xml` is needed. (See the Logging Architecture section of
-  `AGENTS.md`.)
+  no early `logback.xml` is needed. (See [logging.md](logging.md).)
 
 ### Adding a hint when a native run fails
 

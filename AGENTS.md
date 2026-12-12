@@ -15,7 +15,7 @@ Solr MCP Server is a Spring AI Model Context Protocol (MCP) server that enables 
 
 ```bash
 # Build and test
-./gradlew build                    # Full build with tests
+./gradlew build                    # Full build: every quality gate (see "Quality Gates")
 ./gradlew assemble                 # Build without tests (faster)
 
 # Testing
@@ -111,11 +111,12 @@ docker run -p 8080:8080 --rm -e PROFILES=http \
 
 ### MCP Tools (src/main/java/org/apache/solr/mcp/server/)
 
-Four service classes expose MCP tools via `@McpTool` annotations:
+Five service classes expose MCP tools via `@McpTool` annotations:
 
 - **SearchService** (`search/`) - Full-text search with filtering, faceting, sorting, pagination
 - **IndexingService** (`indexing/`) - Document indexing supporting JSON, CSV, XML, and markdown formats
 - **CollectionService** (`collection/`) - List collections, get stats, health checks
+- **AliasService** (`alias/`) - List, create and delete collection aliases
 - **SchemaService** (`schema/`) - Schema introspection and additive modification (add-fields, add-field-types)
 
 ### Document Creators and pass-throughs
@@ -151,143 +152,45 @@ Configuration files: `application-stdio.properties`, `application-http.propertie
 
 ### SBOM Architecture
 
-CycloneDX SBOM generation is wired by applying the `org.cyclonedx.bom` plugin,
-version **3.4.1**. Spring Boot 4's `CyclonedxPluginAction` recognises 3.x and
-auto-configures the `cyclonedxBom` task (type `org.cyclonedx.gradle.CyclonedxAggregateTask`):
-it writes `build/reports/cyclonedx/application.cdx.json`, embeds that in the bootJar at
-`META-INF/sbom/application.cdx.json`, and sets the `Sbom-Format` / `Sbom-Location`
-manifest headers the actuator needs. The actuator then serves it at
-`/actuator/sbom/application` in the `http` profile (enabled via
-`application-http.properties`). Both the Jib JVM image and the Paketo native images
-package the bootJar contents, so every distribution artifact ships the SBOM without
-per-image wiring.
+The `org.cyclonedx.bom` plugin (3.4.1) writes `build/reports/cyclonedx/application.cdx.json`;
+Spring Boot embeds it in the bootJar at `META-INF/sbom/application.cdx.json`, so every image
+ships it, and the actuator serves it at `/actuator/sbom/application` in the `http` profile.
 
-What the build still configures by hand is **scope**. cyclonedx 3.x splits the work
-across two tasks: `cyclonedxDirectBom` (`CyclonedxDirectTask`) resolves the dependency
-graph and owns `includeConfigs`, while `cyclonedxBom` only aggregates its output. Left
-at defaults the direct task scans every configuration, which adds ~100 test/build-only
-components (JUnit, AssertJ, ByteBuddy, docker-java, JaCoCo, Error Prone, NullAway) that
-are not in the fat jar. `build.gradle.kts` therefore sets
-`includeConfigs = [productionRuntimeClasspath]` **on `cyclonedxDirectBom`**, giving an
-SBOM that lists exactly the shipped classpath `generateBinaryLicense`'s completeness gate
-checks against.
+> **Do not drop `includeConfigs = [productionRuntimeClasspath]` on `cyclonedxDirectBom`**
+> in `build.gradle.kts`. Without it the SBOM lists ~100 test/build-only components that are
+> not in the fat jar, and nothing in the build catches it: the LICENSE completeness gate only
+> fails on *missing* entries, never extra ones.
 
-> **Do not drop that scoping.** Nothing in the build would catch it: the LICENSE appendix
-> filters to shipped coordinates, and the completeness gate only fails on *missing*
-> entries, never extra ones. The over-broad SBOM would ship silently and register as
-> false-positive CVEs in scanners that read it as a manifest of the artifact's contents.
-
-Historical note: this used to pin cyclonedx to **2.4.1**, because 3.x once failed at
-configuration time on Gradle 9.4.1 (a variant-mutation conflict on `:cyclonedxDirectBom`).
-That is fixed as of 3.4.1. The pin had a cost that was not obvious: because Spring Boot's
-action bails on an unrecognised plugin version, and jar-embedding is part of that same
-action, **the pinned build shipped no SBOM at all** — no `META-INF/sbom/` entry and no
-`Sbom-*` manifest headers in the bootJar, hence nothing for `/actuator/sbom/application`
-to serve. `./gradlew cyclonedxBom` still produced a report under `build/reports/`, which
-is why this went unnoticed. Resolved along with
-[#186](https://github.com/apache/solr-mcp/issues/186).
+How the tasks fit together and the 2.4.1-pin history:
+[dev-docs/sbom-and-license.md](dev-docs/sbom-and-license.md).
 
 ### Logging Architecture
 
-The STDIO transport uses stdout for JSON-RPC messages, so any stray stdout output
-corrupts the protocol. The setup follows Spring Boot's conventions: **one** logback
-configuration, `logback-spring.xml`, resolved by Boot by convention, plus one line of
-code in `Main` for the window before Boot exists.
+STDIO uses stdout for JSON-RPC, so any stray stdout output corrupts the protocol. Rules:
 
-**Why the `-spring` name and nothing else.** Boot's rule: `<springProfile>` "cannot be
-used in the standard `logback.xml` file because it is loaded too early." A standard-
-location file is worse than useless here: `AbstractLoggingSystem.initializeWithConventions()`
-finds it first, reinitializes from it and **returns**, so the `-spring` variant is never
-loaded and every `<springProfile>` appender is silently dropped. HTTP mode would run with
-no console logs and no OTLP log export, and startup failures would exit 1 showing only
-the banner. `LoggingConfigurationTest` fails the build if a `logback.xml` (or
-`logback-test.xml`) ever reappears, or if `logging.config` is set in
-`application.properties` to paper over one. `LOGGING_CONFIG` in the environment still
-works as Boot's normal operator override for an *external* file.
+- **One logback file: `logback-spring.xml`.** Never add a `logback.xml` or
+  `logback-test.xml`, and never set `logging.config` in `application.properties` to point at
+  one. Boot loads a standard-location file first and silently drops every `<springProfile>`
+  appender, so HTTP mode runs with no console logs and no OTLP export.
+  `LoggingConfigurationTest` fails the build on either.
+- **The `stdio` profile has no appenders.** Do not add one, including the OTel appender.
+- **`application-stdio.properties` must not set `logging.pattern.console=`** (the
+  empty-pattern idiom Spring AI documents). Boot copies it into the JVM-wide
+  `CONSOLE_LOG_PATTERN`, logback rejects the empty pattern, and in tests it breaks every
+  later http-profile context in the same JVM. `LoggingConfigurationTest` enforces this.
+- **Keep `Main.main()`'s first statement**, which sets `logback.statusListenerClass` to
+  `NopStatusListener`. In a native image logback otherwise prints its status list to stdout
+  mid-stream. Only `./gradlew dockerIntegrationTest -Pnative` covers this end to end.
 
-**Why `Main` sets `logback.statusListenerClass`.** Logback initializes itself on the
-first `LoggerFactory` touch, before Boot's `LoggingApplicationListener` runs. In a
-**native image** it cannot read its own manifest, so `ContextInitializer.checkVersions()`
-always raises `|-WARN … Versions of logback-classic and ? are different or unknown`, and
-`LogbackServiceProvider` then calls `StatusPrinter.printInCaseOfErrorsOrWarnings()`,
-flushing the whole `|-INFO` status list to **stdout** — in the middle of the MCP
-JSON-RPC stream. That provider skips the print whenever a status listener is installed,
-and `ContextInitializer.autoConfig()` installs one from the `logback.statusListenerClass`
-system property *after* the version check but *before* the print. `Main.main()` therefore
-sets that property to `NopStatusListener` as its first statement, unless an operator has
-already set it (so `-Dlogback.statusListenerClass=ch.qos.logback.core.status.OnConsoleStatusListener`
-still works for debugging logback itself). On the JVM the version lookup succeeds and
-nothing is printed, so this is reproducible *only* in the native image:
-`DockerImageMcpClientStdioIntegrationTest` under `./gradlew dockerIntegrationTest
--Pnative` is the sole test that covers it end to end.
-
-Contents of `logback-spring.xml`:
-
-- A `NopStatusListener` suppressing logback's internal status messages during Boot's
-  own (re)configuration, which are written straight to stdout and bypass the appenders.
-- `<springProfile>` blocks scoping appenders per transport mode:
-  - **HTTP**: Boot's own `console-appender.xml` (so `logging.pattern.console` /
-    `logging.charset.console` / `logging.threshold.console` behave as in a stock Boot
-    app) + OpenTelemetry appender (OTLP log export with `captureExperimentalAttributes`
-    and `captureKeyValuePairAttributes` enabled).
-  - **STDIO**: No appenders defined, so nothing can reach stdout. The OTEL appender is
-    intentionally excluded too.
-- `application-stdio.properties` must **not** set `logging.pattern.console=` (the
-  empty-pattern idiom Spring AI documents for STDIO servers). Boot copies it into the
-  JVM-wide `CONSOLE_LOG_PATTERN` system property (first writer wins) and logback rejects
-  an empty pattern (`Empty or null pattern`) instead of silencing output. Spring
-  Framework 7 pauses a test's ApplicationContext on context switch, which stops Boot's
-  logging lifecycle bean and makes the next context re-initialise logback, so a
-  stdio-profile test running first would break every later http-profile context in the
-  same JVM (`DistributedTracingTest`). `LoggingConfigurationTest` enforces this.
-
-Under AOT, `LogbackLoggingSystem` replays `META-INF/spring/logback-model` — the model
-`processAot` serialized from `logback-spring.xml` — before looking at the classpath.
-Verify with:
-
-```bash
-strings build/resources/aot/META-INF/spring/logback-model | grep -E 'SpringProfile|OpenTelemetry'
-```
-
-`SpringProfileModel` is serialized unresolved, so profiles are still evaluated at runtime;
-the `logback-spring.xml` resource hint in `SolrNativeHints` is belt-and-braces for the
-non-AOT path.
-
-**Init order**: `Main` sets `logback.statusListenerClass` → first logger touch (logback
-self-init, silent) → Spring Boot starts → logback-spring.xml → application-{profile}.properties
-
-**Debugging tip**: if an HTTP-mode startup fails with no output, check that no
-`logback.xml` has crept onto the classpath; `LoggingConfigurationTest` should already
-have caught it.
+If an HTTP-mode startup fails with no output, look for a `logback.xml` on the classpath.
+Why each rule holds, the AOT logback model and the init order:
+[dev-docs/logging.md](dev-docs/logging.md).
 
 ### Docker image strategy
 
-Two toolchains, three image artifacts. See **Image × Mode matrix** above
-for the published-artifact summary.
-
-- **Jib** builds the JVM image (`solr-mcp:<v>`). Plain `java -jar` entrypoint,
-  multi-arch (amd64 + arm64), clean stdout. One image serves both stdio and
-  http; runtime `PROFILES` env var selects.
-- **Paketo `bootBuildImage`** builds two native-image variants:
-  - `solr-mcp:<v>-native-stdio` via `./gradlew bootBuildImage -Pnative`
-  - `solr-mcp:<v>-native-http`  via `./gradlew bootBuildImage -Pnative -Pprofile=http`
-
-**Why not Paketo for the JVM image:** Paketo's `libjvm` runtime helpers
-(memory calculator, NMT, ca-certificates) write 6 status lines to stdout
-before the JVM starts. This breaks MCP STDIO at the protocol level;
-verified end-to-end via `DockerImageMcpClientStdioIntegrationTest` (Spring
-AI MCP client times out on `initialize()`). Filed upstream as
-[paketo-buildpacks/libjvm#482](https://github.com/paketo-buildpacks/libjvm/issues/482).
-Jib doesn't have this problem because it writes a plain `java -jar`
-entrypoint — no launcher script, no stdout pollution.
-
-**Why two native images instead of one:** Spring AOT bakes
-`spring.main.web-application-type` into the binary at AOT time. Activating
-both `stdio` and `http` profiles during AOT picks `servlet` (http overrides
-stdio), which forces Tomcat to start regardless of the runtime `PROFILES`
-value — breaking stdio. So we AOT-pin per profile and produce one native
-image per transport: stdio binary excludes web servlet beans; http binary
-includes them.
+Two toolchains, three image artifacts; see **Image × Mode matrix** above for the images and
+why Paketo is not used for the JVM image. Jib's JVM image is multi-arch (amd64 + arm64) and
+serves both transports; the two Paketo native images are AOT-pinned to one transport each.
 
 ### GraalVM Native Image
 
@@ -324,19 +227,24 @@ buildpacks (`bootBuildImage -Pnative`). Key configuration:
   - **Solr API model types** used by `CoreAdminResponse.getCoreStatus()`:
     `SolrJerseyResponse`, `ErrorInfo`, `CoreStatusResponse` and their nested types
   - **MCP tool response records** (invisible to AOT because the MCP framework uses
-    generic `Object` dispatch): `AliasResult`, `CollectionCreationResult`,
-    `SolrHealthStatus`, `SolrMetrics`, `IndexStats`, `QueryStats`, `CacheStats`,
-    `CacheInfo`, `HandlerStats`, `HandlerInfo`, `SearchResponse`, `SortClause`,
+    generic `Object` dispatch): `Alias`, `AliasDeletion`, `Collection`,
+    `CollectionCreationResult`, `HealthStatus` and its `Reason`, `CollectionMetrics` and its
+    nested stats records, `SearchResponse`, `SortClause`,
     `SchemaUpdateResult`, `CollectionSchema` and `FieldListing` and their nested records
   - **Spring AI**: `org.springframework.ai.mcp.annotation.context.DefaultMetaProvider`,
     which `MetaUtils` instantiates reflectively
-  - **Resources**: `logback-spring.xml` (see Logging Architecture above), and SolrJ's
+  - **Resources**: `logback-spring.xml` (see Logging Architecture), and SolrJ's
     `EnvToSyspropMappings.properties` / `DeprecatedSystemPropertyMappings.properties`,
     which `EnvUtils` loads in its static initializer
-- **Wire format:** `SolrConfig` reads JSON responses (`JsonResponseParser`) and sends
-  updates with `XMLRequestWriter` instead of the default `JavaBinRequestWriter`. Neither
-  is a native-image requirement: SolrJ's `JavaBinCodec` uses no reflection, and
-  `JavaBinResponseParser` passes `nativeTest -Pnative` with no extra hints.
+- **Wire format:** the same on the JVM and in the native image. Responses are JSON
+  (`JsonResponseParser`, chosen in #55 so the traffic is readable). Document batches go
+  out as XML through `XMLRequestWriter` instead of SolrJ's default `JavaBinRequestWriter`;
+  the writer only serializes `UpdateRequest`s, which `index-json-documents` and
+  `index-markdown-documents` send. The CSV and XML tools post their payload as given, and
+  every other request carries its own body. Neither choice is a native-image requirement:
+  SolrJ's JavaBin classes use no reflection, and `JavaBinResponseParser` passes
+  `nativeTest -Pnative` with no extra hints. XML stays for updates because it is readable
+  and it is the path the native tests run.
 - **Docker tags:** Jib JVM = `solr-mcp:<version>` (`solr-mcp:latest`).
   Paketo native = `solr-mcp:<version>-native-stdio` /
   `solr-mcp:<version>-native-http` (with corresponding `:latest-native-*` tags).
@@ -369,53 +277,60 @@ changed these things; keep them in mind when reading older docs or PRs:
 
 ## Release LICENSE / NOTICE
 
-ASF policy requires distinct LICENSE/NOTICE for the *source* form and the *binary*
-form, because the binary (Spring Boot fat `bootJar`) bundles third-party bytecode.
-See [infra.apache.org/licensing-howto](https://infra.apache.org/licensing-howto.html).
+ASF policy requires distinct LICENSE/NOTICE for the source and binary forms. The source-form
+jars carry the repo-root `LICENSE`/`NOTICE` unchanged. The bootJar's `META-INF/LICENSE` and
+`META-INF/NOTICE` are **generated on every build** by the `org.apache.solr.mcp.license-notice`
+plugin in `buildSrc/` (`generateBinaryLicense`, `generateBinaryNotice`), from the CycloneDX
+SBOM and the bundled jars' own NOTICE files. Do not hand-edit them.
 
-- **Source form** (thin `jar`, `-sources`, `-javadoc`): the base `LICENSE` (Apache-2.0)
-  and `NOTICE` at the repo root, bundled into `META-INF/` as-is.
-- **Binary form** (`bootJar`): generated at build time and bundled into its `META-INF/`:
-  - `generateBinaryLicense` → `LICENSE` = base Apache-2.0 + an appendix listing every
-    bundled `productionRuntimeClasspath` dependency and a link to its license. Licenses
-    are read from the **CycloneDX SBOM** (`cyclonedxBom`, the same SBOM embedded at
-    `META-INF/sbom/application.cdx.json`), filtered to the shipped classpath. The SBOM
-    resolves a license for every bundled component — including Gradle-module-metadata
-    -only ASF artifacts such as `solr-solrj`/`solr-api` that POM-only scanners miss — so
-    no per-dependency list is hand-maintained.
-  - `generateBinaryNotice` → `NOTICE` = base NOTICE + the `META-INF/NOTICE` files lifted
-    verbatim (de-duplicated) from the bundled jars (Maven-Shade
-    `ApacheNoticeResourceTransformer` approach).
-- **Where / when they appear:** both binary files are regenerated on every build — the
-  two tasks run ahead of `bootJar` (and in `check`), so any `./gradlew build` / `bootJar`
-  produces them. They live at `META-INF/LICENSE` and `META-INF/NOTICE` inside the fat jar
-  (`build/libs/solr-mcp-<v>.jar`), and therefore inside every published **Docker image**
-  too, since the Jib JVM image and the Paketo native images both package the bootJar
-  contents. Inspect a built artifact with
-  `unzip -p build/libs/solr-mcp-<v>.jar META-INF/LICENSE` (or `META-INF/NOTICE`); the
-  generator also writes them to `build/generated/license/` for local viewing. The
-  source-form jars (thin `jar`, `-sources`, `-javadoc`) instead carry the repo-root base
-  files unchanged.
-- **Licenses are disclosed as the SBOM reports them** (SPDX ids where available). The
-  appendix is a disclosure, not a license policy: there is **no allow-list and no
-  corrections**, so a few imprecise-but-permissive upstream labels appear as-is (e.g.
-  `mcp-server-security` shows `Apache-1.0`, ANTLR shows `BSD-4-Clause`/`BSD licence`); the
-  appendix preamble says so and links each license. All bundled deps are ASF Category A/B.
-- **Completeness gate** (`generateBinaryLicense`, run as part of `check`/`build`): the
-  *only* gate — fails if a bundled dependency is missing from the SBOM, so a dependency
-  can never be silently omitted from the LICENSE. It makes no judgement about which
-  licenses are acceptable. (Unlike apache/solr's `solr/licenses/` folder, which JanHoy
-  said not to replicate, there is no per-dependency license/checksum store here.)
-- This builds on the SBOM generation (see **SBOM Architecture**); the SBOM remains the
-  machine-readable bill of materials, and LICENSE/NOTICE are the human-readable legal
-  artifacts derived from it.
-- **Implementation:** the `org.apache.solr.mcp.license-notice` convention plugin in
-  `buildSrc/` (typed `GenerateBinaryLicense` / `GenerateBinaryNotice` tasks). The root
-  `build.gradle.kts` only applies the plugin. The tasks are unit-tested in
-  `buildSrc/src/test/kotlin/.../LicenseNoticeTasksTest.kt` (appendix listing, SBOM
-  name/URL handling, the completeness gate, and NOTICE de-duplication); `buildSrc`'s
-  `test` runs as part of `./gradlew build`, because `buildSrc/build.gradle.kts` finalizes its
-  `jar` with `test` (Gradle 8+ otherwise builds only the jar the root build needs).
+- **Completeness gate:** `generateBinaryLicense` (in `check`) fails if a bundled dependency is
+  missing from the SBOM. It is the only gate: there is no license allow-list and no
+  per-dependency license store, so do not add one.
+- Inspect a built jar with `unzip -p build/libs/solr-mcp-<v>.jar META-INF/LICENSE`.
+- The tasks are tested in `buildSrc/src/test/kotlin/.../LicenseNoticeTasksTest.kt`, which
+  `./gradlew build` runs.
+
+Details: [dev-docs/sbom-and-license.md](dev-docs/sbom-and-license.md).
+
+## Quality Gates
+
+`./gradlew build` is the definition of done. It runs every check below and fails on any of them.
+This file explains the rules; the build enforces them.
+
+| Gate | Enforced by | When it fails |
+|------|-------------|---------------|
+| Formatting (google-java-format, ktlint) | Spotless (`build` applies it, CI runs `spotlessCheck`) | run `./gradlew spotlessApply` |
+| Null safety in `@NullMarked` code | NullAway at `ERROR` during `compileJava` | fix the nullness, or model it with `@Nullable` |
+| License headers | Apache RAT | add the ASF header |
+| Java, Spring and test conventions; project rules | `ArchitectureTests` (Taikai / ArchUnit) | change the code to follow the rule |
+| Module boundaries, no cycles | `ModularityTests` (Spring Modulith) | move the type or invert the dependency |
+| Behaviour | unit and Testcontainers integration tests | inspect the failed expectation; fix the code |
+| 80% line coverage | `jacocoTestCoverageVerification` | add tests for the untested behaviour |
+| Binary LICENSE completeness | `generateBinaryLicense` | see "Release LICENSE / NOTICE" |
+
+`ArchitectureTests` (`@Order(1)`) and `ModularityTests` (`@Order(2)`) run before the rest of the
+suite (class ordering is enabled in `src/test/resources/junit-platform.properties`), so a structural
+mistake is reported before any Solr container starts. `ArchitectureTests` forbids `System.out` /
+`System.err` in production code (stdout is the MCP JSON-RPC stream in STDIO mode), Jackson 2
+databind imports, field injection, and `@Disabled` tests.
+
+Rules for working inside the gates:
+
+- Run `./gradlew build` before saying a change is done. Report a failure as a failure, and say
+  which verification could not run and why (for example, no Docker for Testcontainers).
+- **Do not lower thresholds, disable tests or weaken architecture rules merely to make the build
+  pass.** That means: do not lower the coverage minimum or add coverage exclusions; do not delete,
+  `@Disabled` or empty out a test; do not loosen or remove a rule in `ArchitectureTests` or
+  `ModularityTests`; do not exclude files from Spotless or RAT; do not skip tasks with `-x`. A
+  change to the quality policy is its own change, with its own explanation and review.
+- **Fix, don't silence.** No `@SuppressWarnings` (including `"NullAway"`) and no `// NOSONAR` to
+  get a check to pass. If a finding looks like a false positive, explain why and leave the decision
+  to a reviewer.
+- Tests assert behaviour a caller can observe (the tool result, what reached Solr, the failure
+  mode). Coverage shows what ran, not what was checked.
+- A rule you would reject a pull request for belongs in `ArchitectureTests`, not only in this file.
+- Taikai, ArchUnit and Spring Modulith are **test-only** dependencies; never add a runtime artifact
+  of any of them (`ArchitectureTests` checks this too).
 
 ## Testing Structure
 
@@ -428,6 +343,13 @@ See [infra.apache.org/licensing-howto](https://infra.apache.org/licensing-howto.
 - **Docker tests** (`containerization/`): Tagged `@Tag("docker-integration")`, only
   run via `./gradlew dockerIntegrationTest`. They drive a built Docker image as a
   black-box subject under test.
+- **JSON assertions** go through JsonPath, using Spring Framework's
+  `org.springframework.test.json.JsonContent` (json-path ships with
+  `spring-boot-starter-test`): `assertThat(new JsonContent(text)).extractingPath("$.a.b").isEqualTo(...)`,
+  `hasPath` / `doesNotHavePath`, and `isStrictlyEqualTo(...)` for a whole document. Do not match
+  substrings of serialized JSON or walk it through `Map` casts. A deep scan or wildcard
+  (`$..other`, `$.x.*.y`) returns a list and never throws `PathNotFoundException`, so
+  `doesNotHavePath("$..other")` always fails: use `extractingPath("$..other").asArray().isEmpty()`.
 
 ### Module boundaries (`ModularityTests`)
 
@@ -507,7 +429,7 @@ The Solr Docker image used in tests is pinned as `test-image-solr` in `gradle/li
 Solr 10.0.0 is fully supported with the JSON wire format. The `/admin/mbeans` endpoint was
 removed in Solr 10; `getCacheMetrics()` and `getHandlerMetrics()` now catch `RuntimeException`
 (which covers `RemoteSolrException`) so they degrade gracefully and return `null`. Tests that
-check `cacheStats` and `handlerStats` already handle `null` values.
+check `caches` and `handlers` already handle their absence.
 
 Remaining known differences from Solr 9:
 - **`/admin/mbeans` removed:** Cache and handler stats from `getCollectionStats()` will always be `null` on Solr 10. A future migration to `/admin/metrics` will restore these metrics.
@@ -537,6 +459,20 @@ Dependencies managed in `gradle/libs.versions.toml`.
 Uses [Conventional Commits](https://www.conventionalcommits.org/): `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`
 
 Example: `feat(search): add fuzzy search support`
+
+## Spec-Driven Changes (OpenSpec)
+
+Behaviour changes can be specified with [OpenSpec](https://github.com/Fission-AI/OpenSpec)
+before they are implemented. `openspec/specs/` holds the current behaviour, one capability per
+directory; `openspec/changes/<name>/` holds a proposed change (`proposal.md`, `design.md`,
+`tasks.md`, and spec deltas), moved to `openspec/changes/archive/` once it ships.
+`openspec/config.yaml` selects the `spec-driven` schema.
+
+The workflow skills live in `.agents/skills/openspec-*` (linked into `.claude/skills/` for
+Claude Code): propose → apply → archive, plus explore, update and sync. The CLI is
+`npm install -g @fission-ai/openspec`; `openspec list` shows active changes and
+`openspec validate <change>` checks one. Re-run `openspec update` after upgrading the CLI to
+refresh the generated skills.
 
 ## Security
 

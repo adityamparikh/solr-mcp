@@ -34,12 +34,12 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.apache.solr.mcp.server.BuildInfoReader;
+import org.apache.solr.mcp.server.SolrContainer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.testcontainers.containers.SolrContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
@@ -128,7 +128,9 @@ class McpModernProtocolStdioIntegrationTest {
             Map.of("name", "list-collections", "arguments", Map.of())); // no Mcp-Name over STDIO
     assertEquals(
         Boolean.FALSE, collections.get("isError"), () -> "list-collections failed: " + collections);
-    assertTrue(firstText(collections).startsWith("["), "list-collections returns a JSON array");
+    assertTrue(
+        firstText(collections).startsWith("["),
+        "list-collections returns a JSON array of collections");
 
     Map<String, Object> discover = send("server/discover", Map.of());
     assertEquals(List.of(PROTOCOL_VERSION), discover.get("supportedVersions"));

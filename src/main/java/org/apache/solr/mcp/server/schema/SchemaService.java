@@ -124,12 +124,14 @@ public class SchemaService {
   private static final String SCHEMA_SECTION = "schema";
 
   static final String SCHEMA_RESOURCE_ERROR =
-      "Failed to retrieve the schema. Hint: call list-collections to check"
-          + " the collection name; if it persists, ask the operator to check the server logs.";
+      """
+      Failed to retrieve the schema. Hint: call list-collections to check \
+      the collection name; if it persists, ask the operator to check the server logs.""";
 
   static final String FIELDS_RESOURCE_ERROR =
-      "Failed to list the fields. Hint: call list-collections to check"
-          + " the collection name; if it persists, ask the operator to check the server logs.";
+      """
+      Failed to list the fields. Hint: call list-collections to check \
+      the collection name; if it persists, ask the operator to check the server logs.""";
 
   /** The section of a Luke response that lists the fields, one entry per field in the index. */
   private static final String LUKE_FIELDS_SECTION = "fields";
@@ -141,7 +143,7 @@ public class SchemaService {
   /** SolrJ client for communicating with Solr server */
   private final SolrClient solrClient;
 
-  private final JsonMapper objectMapper;
+  private final JsonMapper jsonMapper;
 
   /**
    * Constructs a new SchemaService with the required dependencies.
@@ -151,12 +153,12 @@ public class SchemaService {
    * operations.
    *
    * @param solrClient the SolrJ client instance for communicating with Solr
-   * @param objectMapper the Jackson JsonMapper for JSON serialization
+   * @param jsonMapper the Jackson JsonMapper for JSON serialization
    * @see SolrClient
    */
-  public SchemaService(SolrClient solrClient, JsonMapper objectMapper) {
+  public SchemaService(SolrClient solrClient, JsonMapper jsonMapper) {
     this.solrClient = solrClient;
-    this.objectMapper = objectMapper;
+    this.jsonMapper = jsonMapper;
   }
 
   /**
@@ -180,7 +182,7 @@ public class SchemaService {
       mimeType = "application/json")
   public String getSchemaResource(String collection) {
     try {
-      return objectMapper.writeValueAsString(getSchema(collection));
+      return jsonMapper.writeValueAsString(getSchema(collection));
     } catch (Exception e) {
       // Deliberately no cause: MCP reports the root cause's message to the client,
       // and Solr and SolrJ failure text can carry internal host names, URLs and
@@ -257,18 +259,19 @@ public class SchemaService {
       name = "get-schema",
       annotations = @McpTool.McpAnnotations(readOnlyHint = true),
       description =
-          "Get the full schema definition of a Solr collection: field types with their "
-              + "analyzers, declared fields, dynamic-field patterns (such as *_s) and copy fields. "
-              + "Use this before add-fields or add-field-types to see what is already defined. "
-              + "It does not say which fields hold data or which dynamic fields are in use; to "
-              + "choose fields for search, call list-fields instead.")
+          """
+          Get the full schema definition of a Solr collection: field types with their \
+          analyzers, declared fields, dynamic-field patterns (such as *_s) and copy fields. \
+          Use this before add-fields or add-field-types to see what is already defined. \
+          It does not say which fields hold data or which dynamic fields are in use; to \
+          choose fields for search, call list-fields instead.""")
   public CollectionSchema getSchema(String collection) throws SolrServerException, IOException {
     // request(), not schemaRequest.process(): process() parses into SolrJ's SchemaRepresentation,
     // whose FieldTypeDefinition nests each type's properties under "attributes" and serializes
     // every unset analyzer slot as null. The Schema API's own JSON objects arrive as
     // SimpleOrderedMap, a java.util.Map, so Jackson converts them into the records directly.
     NamedList<Object> response = solrClient.request(new SchemaRequest(), collection);
-    return objectMapper.convertValue(response.get(SCHEMA_SECTION), CollectionSchema.class);
+    return jsonMapper.convertValue(response.get(SCHEMA_SECTION), CollectionSchema.class);
   }
 
   /**
@@ -289,7 +292,7 @@ public class SchemaService {
       mimeType = "application/json")
   public String getFieldsResource(String collection) {
     try {
-      return objectMapper.writeValueAsString(listFields(collection));
+      return jsonMapper.writeValueAsString(listFields(collection));
     } catch (Exception e) {
       // No cause, for the same reason as getSchemaResource: Solr failure text can
       // carry internal host names and URLs.
@@ -325,18 +328,18 @@ public class SchemaService {
       name = "list-fields",
       annotations = @McpTool.McpAnnotations(readOnlyHint = true),
       description =
-          "List the fields that hold data in a collection, from Solr's Luke handler: per field its"
-              + " type, flags (INDEXED, STORED, DOC_VALUES, MULTI_VALUED, ...), dynamicBase for a"
-              + " dynamic-field instance (genre_s, not *_s), and docs, the number of documents with"
-              + " terms in the field (deleted documents count until their segments merge). Facet"
-              + " only on fields with DOC_VALUES, and sort only on ones without MULTI_VALUED. Use"
-              + " this before"
-              + " search to decide which fields go in q, fq, facets and sorts. Unlike get-schema it"
-              + " shows no analyzers or field-type definitions; use get-schema before changing the"
-              + " schema. Numeric and date point fields and docValues-only fields have no terms, so"
-              + " their docs is missing, or 0 on Solr 9.11+ and 10.1+: that means not counted, not"
-              + " empty. Before Solr 9.11 and 10.1, a collection with more than one shard lists the"
-              + " fields and counts of one shard only.")
+          """
+          List the fields that hold data in a collection, from Solr's Luke handler: per field its \
+          type, flags (INDEXED, STORED, DOC_VALUES, MULTI_VALUED, ...), dynamicBase for a \
+          dynamic-field instance (genre_s, not *_s), and docs, the number of documents with terms \
+          in the field (deleted documents count until their segments merge). Facet only on fields \
+          with DOC_VALUES, and sort only on ones without MULTI_VALUED. Use this before search to \
+          decide which fields go in q, fq, facets and sorts. Unlike get-schema it shows no \
+          analyzers or field-type definitions; use get-schema before changing the schema. Numeric \
+          and date point fields and docValues-only fields have no terms, so their docs is missing, \
+          or 0 on Solr 9.11+ and 10.1+: that means not counted, not empty. Before Solr 9.11 and \
+          10.1, a collection with more than one shard lists the fields and counts of one shard \
+          only.""")
   public FieldListing listFields(
       @McpToolParam(description = "Solr collection name") String collection)
       throws SolrServerException, IOException {
@@ -352,7 +355,7 @@ public class SchemaService {
     NamedList<Object> response = solrClient.request(lukeRequest, collection);
     Object fields = response.get(LUKE_FIELDS_SECTION);
     return new FieldListing(
-        fields == null ? Map.of() : objectMapper.convertValue(fields, INDEXED_FIELDS));
+        fields == null ? Map.of() : jsonMapper.convertValue(fields, INDEXED_FIELDS));
   }
 
   /**
@@ -369,16 +372,17 @@ public class SchemaService {
       name = "add-fields",
       annotations = @McpTool.McpAnnotations(destructiveHint = false),
       description =
-          "Add one or more fields to a Solr collection schema. "
-              + "Call get-schema first to inspect existing field configuration before adding. "
-              + "Each field map follows the Solr Schema API add-field shape: required keys "
-              + "'name' and 'type', plus optional 'stored', 'indexed', 'docValues', "
-              + "'multiValued', 'required', 'omitNorms', etc. "
-              + "Example: {\"name\":\"platform\",\"type\":\"string\",\"stored\":true,\"indexed\":true,\"docValues\":true}. "
-              + "Use 'strings' (not 'string') for multi-valued string fields. "
-              + "Note: this only adds new fields; existing fields cannot be modified. "
-              + "Solr's Schema API is transactional — if any command in the batch fails, "
-              + "none are applied. On failure, fix the invalid field(s) and retry the whole batch.")
+          """
+          Add one or more fields to a Solr collection schema. \
+          Call get-schema first to inspect existing field configuration before adding. \
+          Each field map follows the Solr Schema API add-field shape: required keys \
+          'name' and 'type', plus optional 'stored', 'indexed', 'docValues', \
+          'multiValued', 'required', 'omitNorms', etc. \
+          Example: {"name":"platform","type":"string","stored":true,"indexed":true,"docValues":true}. \
+          Use 'strings' (not 'string') for multi-valued string fields. \
+          Note: this only adds new fields; existing fields cannot be modified. \
+          Solr's Schema API is transactional — if any command in the batch fails, \
+          none are applied. On failure, fix the invalid field(s) and retry the whole batch.""")
   public SchemaUpdateResult addFields(
       @McpToolParam(description = "Solr collection name") String collection,
       @McpToolParam(description = "List of field definitions (Solr add-field JSON shape)")
@@ -412,20 +416,21 @@ public class SchemaService {
       name = "add-field-types",
       annotations = @McpTool.McpAnnotations(destructiveHint = false),
       description =
-          "Add one or more field types to a Solr collection schema. "
-              + "Call get-schema first to inspect existing field types before adding. "
-              + "Each map follows the Solr Schema API add-field-type shape: required keys "
-              + "'name' and 'class', optional 'analyzer' (or 'indexAnalyzer'+'queryAnalyzer'), "
-              + "and class-specific attributes. "
-              + "Common recipes: "
-              + "(1) case-insensitive exact match: class=solr.TextField with analyzer "
-              + "{tokenizer:{class:solr.KeywordTokenizerFactory}, filters:[{class:solr.LowerCaseFilterFactory}]}; "
-              + "(2) dense vector for semantic search: class=solr.DenseVectorField with "
-              + "vectorDimension, similarityFunction (cosine/dot_product/euclidean), and knnAlgorithm=hnsw; "
-              + "(3) autocomplete: class=solr.TextField with separate indexAnalyzer using EdgeNGramFilterFactory "
-              + "and queryAnalyzer without it. "
-              + "After adding a type, use add-fields to create fields of that type. "
-              + "Solr's Schema API is transactional — if any command in the batch fails, none are applied.")
+          """
+          Add one or more field types to a Solr collection schema. \
+          Call get-schema first to inspect existing field types before adding. \
+          Each map follows the Solr Schema API add-field-type shape: required keys \
+          'name' and 'class', optional 'analyzer' (or 'indexAnalyzer'+'queryAnalyzer'), \
+          and class-specific attributes. \
+          Common recipes: \
+          (1) case-insensitive exact match: class=solr.TextField with analyzer \
+          {tokenizer:{class:solr.KeywordTokenizerFactory}, filters:[{class:solr.LowerCaseFilterFactory}]}; \
+          (2) dense vector for semantic search: class=solr.DenseVectorField with \
+          vectorDimension, similarityFunction (cosine/dot_product/euclidean), and knnAlgorithm=hnsw; \
+          (3) autocomplete: class=solr.TextField with separate indexAnalyzer using EdgeNGramFilterFactory \
+          and queryAnalyzer without it. \
+          After adding a type, use add-fields to create fields of that type. \
+          Solr's Schema API is transactional — if any command in the batch fails, none are applied.""")
   public SchemaUpdateResult addFieldTypes(
       @McpToolParam(description = "Solr collection name") String collection,
       @McpToolParam(description = "List of field type definitions (Solr add-field-type JSON shape)")
@@ -497,8 +502,8 @@ public class SchemaService {
    * {@code "class":"solr.WhitespaceAnalyzer"}, {@code "luceneMatchVersion"}, {@code
    * "positionIncrementGap"}) must go through {@code setAttributes} or Solr never sees them.
    *
-   * <p>A naive {@code objectMapper.convertValue(raw, AnalyzerDefinition.class)} silently drops
-   * those unrecognized top-level keys, which breaks the valid single-class analyzer form {@code
+   * <p>A naive {@code jsonMapper.convertValue(raw, AnalyzerDefinition.class)} silently drops those
+   * unrecognized top-level keys, which breaks the valid single-class analyzer form {@code
    * {"analyzer":{"class":"solr.WhitespaceAnalyzer"}}}. This helper does the split manually so
    * unknown keys are preserved as attributes.
    */
@@ -506,7 +511,7 @@ public class SchemaService {
     if (!(raw instanceof Map<?, ?> rawMap)) {
       // Defensive: unexpected shape (e.g. analyzer specified as a bare class
       // name string). Let Jackson try its default conversion.
-      return objectMapper.convertValue(raw, AnalyzerDefinition.class);
+      return jsonMapper.convertValue(raw, AnalyzerDefinition.class);
     }
     @SuppressWarnings("unchecked")
     Map<String, Object> input = (Map<String, Object>) rawMap;

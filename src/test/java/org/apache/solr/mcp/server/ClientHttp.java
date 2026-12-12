@@ -17,9 +17,11 @@
 package org.apache.solr.mcp.server;
 
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
-import org.junit.jupiter.api.Disabled;
 
-@Disabled("Enable only when MCP server is running in http mode")
+/**
+ * Manual launcher, not a test: run {@code main} only while the MCP server is running in http mode.
+ * It declares no test methods, so JUnit never discovers it.
+ */
 public class ClientHttp {
 
   static void main() {
