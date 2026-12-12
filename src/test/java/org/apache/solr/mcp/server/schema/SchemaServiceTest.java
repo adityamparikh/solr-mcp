@@ -118,6 +118,52 @@ class SchemaServiceTest {
   }
 
   @Test
+  void getSchema_asksSolrForMetadataAndPassesItOn() throws Exception {
+    // Solr leaves meta out unless the read sets includeMetadata=true (SOLR-18680). When it is
+    // there, it reaches the client whole, under Solr's own key.
+    SimpleOrderedMap<Object> meta = new SimpleOrderedMap<>();
+    meta.add("dc:description", "unique document identifier");
+    meta.add("ext:internal", false);
+    SimpleOrderedMap<Object> field = new SimpleOrderedMap<>();
+    field.add("name", "id");
+    field.add("type", "string");
+    field.add("meta", meta);
+    SimpleOrderedMap<Object> typeMeta = new SimpleOrderedMap<>();
+    typeMeta.add("dc:description", "exact-match string");
+    SimpleOrderedMap<Object> type = new SimpleOrderedMap<>();
+    type.add("name", "string");
+    type.add("class", "solr.StrField");
+    type.add("meta", typeMeta);
+    SimpleOrderedMap<Object> schema = new SimpleOrderedMap<>();
+    schema.add("name", "test");
+    schema.add("uniqueKey", "id");
+    schema.add("fieldTypes", List.of(type));
+    schema.add("fields", List.of(field));
+    schema.add("dynamicFields", List.of());
+    schema.add("copyFields", List.of());
+    NamedList<Object> response = new NamedList<>();
+    response.add("schema", schema);
+    when(solrClient.request(any(SchemaRequest.class), eq("c"))).thenReturn(response);
+
+    CollectionSchema result = schemaService.getSchema("c");
+
+    ArgumentCaptor<SchemaRequest> captor = ArgumentCaptor.forClass(SchemaRequest.class);
+    verify(solrClient).request(captor.capture(), eq("c"));
+    assertEquals("true", captor.getValue().getParams().get("includeMetadata"));
+    JsonContent json = new JsonContent(jsonMapper.writeValueAsString(result));
+    assertThat(json)
+        .extractingPath("$.fields[0].meta")
+        .isEqualTo(Map.of("dc:description", "unique document identifier", "ext:internal", false));
+    assertThat(json)
+        .extractingPath("$.fieldTypes[0].meta")
+        .isEqualTo(Map.of("dc:description", "exact-match string"));
+    // The solr://{collection}/schema resource serves the same JSON
+    assertThat(new JsonContent(schemaService.getSchemaResource("c")))
+        .extractingPath("$.fields[0].meta.dc:description")
+        .isEqualTo("unique document identifier");
+  }
+
+  @Test
   void testGetSchema_CollectionNotFound() throws Exception {
     // Given
     final String nonExistentCollection = "non_existent_collection";

@@ -30,6 +30,8 @@ import org.apache.solr.client.solrj.request.LukeRequest;
 import org.apache.solr.client.solrj.request.schema.AnalyzerDefinition;
 import org.apache.solr.client.solrj.request.schema.FieldTypeDefinition;
 import org.apache.solr.client.solrj.request.schema.SchemaRequest;
+import org.apache.solr.common.params.MapSolrParams;
+import org.apache.solr.common.params.SolrParams;
 import org.apache.solr.common.util.NamedList;
 import org.apache.solr.mcp.server.util.PromptNames;
 import org.jspecify.annotations.Nullable;
@@ -162,6 +164,15 @@ public class SchemaService {
   }
 
   /**
+   * Asks the Schema API for field, dynamic-field and field-type metadata, which Solr leaves out
+   * unless a read sets {@code includeMetadata=true} (SOLR-18680). The records keep it under Solr's
+   * {@code meta} key with every other property they do not declare. A Solr version without the
+   * parameter ignores it.
+   */
+  private static final SolrParams WITH_METADATA =
+      new MapSolrParams(Map.of("includeMetadata", "true"));
+
+  /**
    * MCP Resource endpoint that returns the schema for a specified Solr collection.
    *
    * <p>This resource uses a URI template with {collection} placeholder that can be completed using
@@ -270,7 +281,7 @@ public class SchemaService {
     // whose FieldTypeDefinition nests each type's properties under "attributes" and serializes
     // every unset analyzer slot as null. The Schema API's own JSON objects arrive as
     // SimpleOrderedMap, a java.util.Map, so Jackson converts them into the records directly.
-    NamedList<Object> response = solrClient.request(new SchemaRequest(), collection);
+    NamedList<Object> response = solrClient.request(new SchemaRequest(WITH_METADATA), collection);
     return jsonMapper.convertValue(response.get(SCHEMA_SECTION), CollectionSchema.class);
   }
 
