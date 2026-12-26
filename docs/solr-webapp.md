@@ -16,8 +16,9 @@ Solr's Jetty (one JVM, port 8983)
 The WAR serves MCP over HTTP only. For STDIO, use the [standalone server](../README.md#quick-start).
 
 > **Solr's login does not protect the MCP server.** Solr's authentication covers `/solr` and not
-> `/solr-mcp`. Every MCP caller reaches Solr with the one account you configure for the WAR. Read
-> [Security](#security) before you let others connect.
+> `/solr-mcp`. By default every MCP caller reaches Solr with the one account you configure for the WAR.
+> To use each caller's own login, see
+> [Pass the caller's BasicAuth to Solr](#pass-the-callers-basicauth-to-solr).
 
 ## Build the WAR
 
@@ -103,6 +104,7 @@ Set these as environment variables for Solr:
 |---|---|---|
 | `MCP_SOLR_URL` | Solr to connect to | `http://127.0.0.1:<Solr's port>/solr/` |
 | `MCP_SOLR_USERNAME`, `MCP_SOLR_PASSWORD` | Solr account for all MCP callers | none |
+| `MCP_SOLR_AUTH_MODE` | Pass the caller's BasicAuth to Solr: `basic` or `basic-optional`. See [below](#pass-the-callers-basicauth-to-solr) | none, the account above is used |
 | `HTTP_SECURITY_ENABLED` | OAuth2 and scope checks | `true` |
 | `OAUTH2_ISSUER_URI` | OAuth2 issuer | none |
 
@@ -120,6 +122,35 @@ listen on `127.0.0.1`.
   for example `http://localhost:8983/solr-mcp/mcp`.
 - If Solr requires a login, give the WAR an account with only the permissions MCP callers should have.
 - Only the MCP and health endpoints are exposed, and no telemetry is exported.
+
+## Pass the caller's BasicAuth to Solr
+
+With `MCP_SOLR_AUTH_MODE` set, the WAR calls Solr with the caller's BasicAuth credentials and has no account
+of its own. Solr then decides what each user may do, and there are no users, roles or OAuth2 to set up for MCP.
+
+| Mode | Caller sends no credentials |
+|---|---|
+| `basic` | Refused with `401` |
+| `basic-optional` | Solr is called without credentials. A Solr without a login answers, a Solr with one denies the call |
+
+```bash
+MCP_SOLR_AUTH_MODE=basic-optional bin/solr start --jettyconfig "--module=mcp"
+```
+
+Clients need a fixed header, for example Claude Code:
+
+```bash
+claude mcp add --transport http solr-war http://localhost:8983/solr-mcp/mcp \
+  --header "Authorization: Basic $(printf '%s' 'user:password' | base64)"
+```
+
+- The assistant gets all rights of the user it logs in as. Give it a Solr user with only the rights it needs.
+- The MCP scopes `solr:read`, `solr:write` and `solr:admin` do not limit anything in this mode.
+- Bearer tokens are refused: MCP forbids passing them on.
+- The WAR does not check the password. If it is wrong, Solr denies the call and the tool returns an error.
+- The WAR does not start if `MCP_SOLR_USERNAME` or `HTTP_SECURITY_ENABLED=false` is set too, or if the mode
+  is unknown.
+- Use TLS, because the header contains the password.
 
 ## Troubleshooting
 
@@ -176,7 +207,8 @@ operator configures OAuth2 or turns security off. The next section compares the 
 
 This is an open design question. The options were tried on Solr 10.1 with one node, the collections
 `public` and `secret`, and users with different rights to them. Only option 3 with a Solr login was not
-run; its result follows from the shared account. The WAR on this branch has options 1 to 3. Options 4 to 6 come from a separate prototype.
+run; its result follows from the shared account. The WAR on this
+branch has options 1 to 5. Option 6 comes from a separate prototype.
 
 | Option | Solr without a login | Solr with a login |
 |---|---|---|

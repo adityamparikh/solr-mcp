@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
 import org.apache.solr.client.solrj.SolrClient;
 import org.apache.solr.client.solrj.impl.HttpJdkSolrClient;
 import org.apache.solr.client.solrj.request.XMLRequestWriter;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -149,8 +150,18 @@ public class SolrConfig {
    */
   @Bean
   SolrClient solrClient(
-      SolrConfigurationProperties properties, JsonResponseParser jsonResponseParser) {
-    return buildSolrClient(properties, jsonResponseParser);
+      SolrConfigurationProperties properties,
+      JsonResponseParser jsonResponseParser,
+      ObjectProvider<CallerAuthorization> caller) {
+    SolrClient client = buildSolrClient(properties, jsonResponseParser);
+    CallerAuthorization authorization = caller.getIfAvailable();
+    if (authorization == null) {
+      return client;
+    }
+    if (StringUtils.hasText(properties.username())) {
+      throw new IllegalStateException("Solr is called as the caller, so set no Solr account");
+    }
+    return new CallerSolrClient(client, authorization);
   }
 
   /**
