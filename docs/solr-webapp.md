@@ -16,8 +16,9 @@ Solr's Jetty (one JVM, port 8983)
 The WAR serves MCP over HTTP only. For STDIO, use the [standalone server](../README.md#quick-start).
 
 > **Solr's login does not protect the MCP server.** Solr's authentication covers `/solr` and not
-> `/solr-mcp`. Every MCP caller reaches Solr with the one account you configure for the WAR. Read
-> [Security](#security) before you let others connect.
+> `/solr-mcp`. By default every MCP caller reaches Solr with the one account you configure for the WAR.
+> To call Solr as each user, see
+> [Exchange the caller's token for a Solr token](#exchange-the-callers-token-for-a-solr-token).
 
 ## Build the WAR
 
@@ -103,6 +104,7 @@ Set these as environment variables for Solr:
 |---|---|---|
 | `MCP_SOLR_URL` | Solr to connect to | `http://127.0.0.1:<Solr's port>/solr/` |
 | `MCP_SOLR_USERNAME`, `MCP_SOLR_PASSWORD` | Solr account for all MCP callers | none |
+| `MCP_SOLR_AUTH_MODE` | `token-exchange` calls Solr with a token of the caller. See [below](#exchange-the-callers-token-for-a-solr-token) | none, the account above is used |
 | `HTTP_SECURITY_ENABLED` | OAuth2 and scope checks | `true` |
 | `OAUTH2_ISSUER_URI` | OAuth2 issuer | none |
 
@@ -120,6 +122,35 @@ listen on `127.0.0.1`.
   for example `http://localhost:8983/solr-mcp/mcp`.
 - If Solr requires a login, give the WAR an account with only the permissions MCP callers should have.
 - Only the MCP and health endpoints are exposed, and no telemetry is exported.
+
+## Exchange the caller's token for a Solr token
+
+For a Solr that uses its JWT plugin. MCP forbids passing the caller's token on, so the WAR asks the identity
+provider for a second token for the same user, issued for Solr
+([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)). Solr then applies that user's roles. The MCP scopes still
+limit the tools.
+
+```
+client --token for /solr-mcp/mcp--> WAR --token for Solr--> Solr
+                                     |  ^
+                                     v  |
+                              identity provider
+```
+
+| Variable | Meaning |
+|---|---|
+| `MCP_SOLR_AUTH_MODE` | `token-exchange` |
+| `OAUTH2_ISSUER_URI` | The identity provider, the same for MCP and Solr |
+| `MCP_SOLR_EXCHANGE_CLIENT_ID`, `MCP_SOLR_EXCHANGE_CLIENT_SECRET` | The WAR's client at the identity provider |
+| `MCP_SOLR_EXCHANGE_AUDIENCE` | The audience Solr's JWT plugin expects |
+
+The identity provider has to allow the exchange. The Keycloak realm and the Solr `security.json` used in the
+test are in `src/test/resources/solr-war/`. It was tested with Keycloak 26.2 only.
+
+- The client secret can turn the callers' tokens into Solr tokens, so protect it like a password.
+- Set the audience in Solr's JWT plugin. Otherwise Solr may accept tokens issued for other applications.
+- The WAR does not start if `MCP_SOLR_USERNAME` or `HTTP_SECURITY_ENABLED=false` is set too, or if the mode
+  is unknown.
 
 ## Troubleshooting
 
@@ -176,7 +207,8 @@ operator configures OAuth2 or turns security off. The next section compares the 
 
 This is an open design question. The options were tried on Solr 10.1 with one node, the collections
 `public` and `secret`, and users with different rights to them. Only option 3 with a Solr login was not
-run; its result follows from the shared account. The WAR on this branch has options 1 to 3. Options 4 to 6 come from a separate prototype.
+run; its result follows from the shared account. The WAR on this
+branch has options 1 to 3 and 6. Options 4 and 5 come from a separate prototype.
 
 | Option | Solr without a login | Solr with a login |
 |---|---|---|
