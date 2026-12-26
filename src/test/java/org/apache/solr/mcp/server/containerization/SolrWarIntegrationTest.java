@@ -35,7 +35,7 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
-/** Runs the WAR inside stock Solr images, with no library added to Solr or Jetty. */
+/** Runs the WAR inside stock Solr images, with the jars Jetty needs to scan the WAR added. */
 @Tag("docker-integration")
 class SolrWarIntegrationTest {
 
@@ -111,6 +111,9 @@ class SolrWarIntegrationTest {
         .withCopyFileToContainer(
             MountableFile.forHostPath(JETTY_FILES.resolve("etc/jetty-mcp.xml")),
             SERVER_DIR + "etc/jetty-mcp.xml")
+        .withCopyFileToContainer(
+            MountableFile.forHostPath(System.getProperty("solr.mcp.jetty.jars")),
+            SERVER_DIR + "lib")
         .waitingFor(
             Wait.forHttp("/solr/admin/info/system")
                 .forPort(SOLR_PORT)
